@@ -961,6 +961,17 @@ func (d *Daemon) startACPSession(
 		return nil, err
 	}
 	bridgeRef.Store(bridge)
+	startupModel := launch.Model
+	if req.GetAgent() == "omp" && resumeACPID != "" {
+		startupModel = "" // OMP loads the conversation's last selected model.
+	} else if !existed && req.GetAgent() == "omp" && req.GetModel() != "" {
+		if err := bridge.requireStartupModel(ctx, startupModel); err != nil {
+			bridge.deleteEphemeralSession()
+			rollbackSession()
+			return nil, err
+		}
+		startupModel = ""
+	}
 	transcriptPath = bridge.transcriptPath
 
 	d.sessionMu.Lock()
@@ -1007,7 +1018,7 @@ func (d *Daemon) startACPSession(
 	bridge.attach(s)
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
-	bridge.applyStartupConfig(ctx)
+	bridge.applyStartupConfig(ctx, startupModel)
 
 	if peer != nil {
 		go d.deliverAgentMessages(peer)
@@ -1090,7 +1101,7 @@ func (d *Daemon) runACPOneShot(
 	defer stopTimeoutGuard()
 
 	// Apply requested startup model, effort, or mode if advertised.
-	bridge.applyStartupConfig(runCtx)
+	bridge.applyStartupConfig(runCtx, bridge.launch.Model)
 
 	promptText := req.GetPrompt()
 	if format == "json" {

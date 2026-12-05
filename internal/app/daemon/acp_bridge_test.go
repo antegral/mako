@@ -207,7 +207,9 @@ func (a *fakeACPV2Agent) SetSessionConfigOption(_ context.Context, params *acp2.
 		a.mu.Lock()
 		switch string(req.ConfigID) {
 		case "model":
-			a.curModel = string(req.Value)
+			if req.Value == "model-alpha" || req.Value == "model-beta" {
+				a.curModel = string(req.Value)
+			}
 		case "mode":
 			a.curMode = string(req.Value)
 		}
@@ -1197,6 +1199,46 @@ func TestACPV1AutoFallbackAndVersionCache(t *testing.T) {
 	}
 	if !sawDiff {
 		t.Fatalf("expected v1 formatted diff in transcript, got %+v", chat.GetMessages())
+	}
+}
+
+func TestOMPACPStartupModel(t *testing.T) {
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
+		"omp": {
+			Command:  []string{os.Args[0]},
+			Protocol: agentspec.ProtocolACP,
+			ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		},
+	})
+	models, err := d.listAgentModelsLocal(t.Context(), "omp", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected string
+	for _, model := range models.GetModels() {
+		if model.GetName() == "Model Beta" {
+			selected = model.GetId()
+		}
+	}
+	if selected == "" || len(d.sessions.list()) != 0 {
+		t.Fatalf("catalog probe did not return models without opening a Mako session: %v", models)
+	}
+	if _, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "omp", Project: project, Model: "removed-model", Prompt: "do not send",
+	}); err == nil || !strings.Contains(err.Error(), `did not select startup model "removed-model"`) {
+		t.Fatalf("a stale selection must fail startup instead of using another model: %v", err)
+	}
+	if len(d.sessions.list()) != 0 {
+		t.Fatal("failed model selection left a live session")
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "omp", Project: project, Model: selected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := d.chatForSession(t.Context(), s, transcript.Span{})
+	if err != nil || chat.GetUsage().GetModel() != selected {
+		t.Fatalf("launch model = %q, want %q, err = %v", chat.GetUsage().GetModel(), selected, err)
 	}
 }
 

@@ -50,6 +50,16 @@ const commandsStale = time.Minute
 // maxMenuItems bounds what the menu lists.
 const maxMenuItems = 8
 
+const (
+	modelCommand      = "/model"
+	modelCommandAlias = "/models"
+)
+
+func isModelCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.EqualFold(text, modelCommand) || strings.EqualFold(text, modelCommandAlias)
+}
+
 // commandQuery is what draft asks of the commands: the name it begins,
 // without its slash, and whether it asks at all.
 func commandQuery(draft string) (string, bool) {
@@ -101,6 +111,8 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	if !ok {
 		return nil
 	}
+	session, _ := sessionIn(m.Sessions.Get(), id)
+	nativeModel := supportsLiveModelCommand(session)
 	all := state.menu.commands.Get()
 	var builtins []*protocol.Command
 	if ok, _ := m.sideQuestionCapable(id); ok {
@@ -119,31 +131,48 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 			Source:      "mako",
 		})
 	}
-	if len(builtins) > 0 {
+	if len(builtins) > 0 || nativeModel {
 		combined := make([]*protocol.Command, 0, len(builtins)+len(all))
 		combined = append(combined, builtins...)
 		for _, c := range all {
 			n := strings.ToLower(c.GetName())
-			if n == "side" || n == "switch" {
+			if (len(builtins) > 0 && (n == "side" || n == "switch")) ||
+				(nativeModel && (n == modelCommand[1:] || n == modelCommandAlias[1:])) {
 				continue
 			}
 			combined = append(combined, c)
 		}
 		all = combined
 	}
+	var items []menuItem
+	if nativeModel {
+		name := modelCommand
+		if query == modelCommandAlias[1:] {
+			name = modelCommandAlias
+		}
+		if strings.HasPrefix(name[1:], query) {
+			items = append(items, menuItem{
+				name: name, description: T("Choose a model"), tag: commandSource("mako"),
+				complete: name, take: state.openModelPicker,
+			})
+		}
+	}
 	cmds := matchByName(all, query, (*protocol.Command).GetName)
-	items := make([]menuItem, len(cmds))
-	for i, c := range cmds {
+	for _, c := range cmds[:min(len(cmds), maxMenuItems-len(items))] {
 		tag := ""
 		if c.GetSource() != "" {
 			tag = commandSource(c.GetSource())
 		}
-		items[i] = menuItem{
+		items = append(items, menuItem{
 			name: "/" + c.GetName(), usage: c.GetArgs(), description: c.GetDescription(), tag: tag,
 			complete: "/" + c.GetName() + " ", take: func() { m.takeCommand(id, c) },
-		}
+		})
 	}
 	return items
+}
+
+func supportsLiveModelCommand(s *protocol.SessionInfo) bool {
+	return isOMPACPSession(s) && s.GetState() == protocol.StateRunning
 }
 
 // readCommands asks the session's node for its agent's commands, unless

@@ -1001,19 +1001,39 @@ func (b *acpBridge) attach(s *session.Session) {
 	b.syncSessionControls()
 }
 
+func (b *acpBridge) requireStartupModel(ctx context.Context, model string) error {
+	current := func() string {
+		b.cfgMu.RLock()
+		defer b.cfgMu.RUnlock()
+		return b.modelOpt.current
+	}
+	if current() == model {
+		return nil
+	}
+	cfgCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := b.setConfigChoice(cfgCtx, "model", model); err != nil {
+		return fmt.Errorf("select startup model %q: %w", model, err)
+	}
+	if got := current(); got != model {
+		return fmt.Errorf("OMP did not select startup model %q (current: %q)", model, got)
+	}
+	return nil
+}
+
 // applyStartupConfig sends any configured startup model, effort, or mode to
 // the ACP agent. Must be called without holding d.sessionMu.
-func (b *acpBridge) applyStartupConfig(ctx context.Context) {
+func (b *acpBridge) applyStartupConfig(ctx context.Context, model string) {
 	wantMode := ""
 	if p := strings.TrimSpace(b.launch.Permission); p != "" && p != agentspec.PermissionYOLO && p != agentspec.PermissionDefault {
 		wantMode = p
 	}
-	if wantMode == "" && b.launch.Model == "" && b.launch.Effort == "" {
+	if wantMode == "" && model == "" && b.launch.Effort == "" {
 		return
 	}
 	cfgCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := b.configureBestEffort(cfgCtx, wantMode, b.launch.Model, b.launch.Effort); err != nil {
+	if err := b.configureBestEffort(cfgCtx, wantMode, model, b.launch.Effort); err != nil {
 		b.d.log.Debug("acp startup configure skipped", "session", b.sessionID, "err", err)
 	}
 }

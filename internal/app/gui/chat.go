@@ -65,6 +65,8 @@ type chatState struct {
 	recall int
 	// menu lists the slash commands a draft begins.
 	menu *commandMenu
+
+	modelPicker *modelPickerState
 	// templates are the prompt templates a draft that begins with two
 	// slashes calls.
 	templates *templateMenu
@@ -120,6 +122,7 @@ func newChatState() *chatState {
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
+		modelPicker:         newModelPickerState(),
 		templates:           newTemplateMenu(),
 		agent:               ggui.State(""),
 		live:                ggui.State[[]*protocol.LiveBlock](nil).WithEqual(deepEqual),

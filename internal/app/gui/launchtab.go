@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"strconv"
@@ -55,6 +56,7 @@ type launchState struct {
 	Form     *ggui.StateValue[newSession]
 	Err      *ggui.StateValue[string]
 	Starting *ggui.StateValue[bool]
+	Models   launchModelState
 }
 
 // launchOf is the state of new session's tab id, made for one it has none
@@ -62,7 +64,7 @@ type launchState struct {
 func (m *model) launchOf(id string) *launchState {
 	l := m.launches[id]
 	if l == nil {
-		l = &launchState{Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false)}
+		l = &launchState{Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false), Models: newLaunchModelState()}
 		m.launches[id] = l
 	}
 	return l
@@ -100,12 +102,12 @@ func launchTabFace(m *model, id string, selected, focused bool) ggui.Widget {
 // setAgent picks the new session's agent. Agents picked to compare with
 // another go with it: a race of the new one is picked again.
 func (l *launchState) setAgent(target string) {
-	l.Form.Update(func(f newSession) newSession {
-		if f.Agent != target {
-			f.Agent, f.RaceTargets = target, nil
-		}
-		return f
-	})
+	f := ggui.Peek(l.Form)
+	if f.Agent != target {
+		f.Agent, f.RaceTargets, f.Model = target, nil, ""
+		l.Models.reset()
+		l.Form.Set(f)
+	}
 }
 
 // closeLaunch closes new session's tab id, forgetting what it held.
@@ -138,7 +140,6 @@ func launchView(m *model, id string) ggui.Widget {
 // launchBox is the box a new session starts from: where it runs over the
 // prompt, and the agent and the button that starts it under it.
 func launchBox(m *model, id string, l *launchState) ggui.Widget {
-	start := func() { m.submitLaunch(id) }
 	prompt := l.Form.Field(func(f *newSession) *string { return &f.Prompt })
 	agent := ggui.Bind(l.Form.Field(func(f *newSession) *string { return &f.Agent }).Get, l.setAgent)
 	worktree := l.Form.Field(func(f *newSession) *bool { return &f.Worktree })
@@ -148,13 +149,73 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return launchWhere{f.NodeID, f.Project, f.Agent, f.Team}
 	}).WithEqual(func(a, b launchWhere) bool { return a == b })
 	shell := ggui.Map(where, func(w launchWhere) bool { return w.Agent == "shell" })
-	field := ggui.View(shell, func(sh bool) ggui.Widget { return composerField(launchField(prompt, sh, start)) })
+	modelTarget := ggui.Derived(func() launchModelTarget {
+		w, conn := where.Get(), m.Conn.Get()
+		nodeID := cmp.Or(w.NodeID, conn.Self.GetId())
+		if ompACPTargetAvailable(conn, m.Nodes.Get(), nodeID, w.Agent) {
+			return launchModelTarget{nodeID, w.Agent}
+		}
+		return launchModelTarget{}
+	}).WithEqual(func(a, b launchModelTarget) bool { return a == b })
 	targets := ggui.Derived(func() []string {
 		return sessionAgentTargets(nodeTargets(m.Nodes.Get(), where.Get().NodeID, m.Agents.Get()))
 	}).WithEqual(slices.Equal)
 	// The agents picked to compare with, followed apart from the prompt.
 	picked := ggui.Derived(func() []string { return l.Form.Get().RaceTargets }).WithEqual(slices.Equal)
 	comparing := ggui.Map(picked, func(t []string) bool { return len(t) > 0 })
+	pickerTarget := ggui.Derived(func() launchModelTarget {
+		if comparing.Get() {
+			return launchModelTarget{}
+		}
+		return modelTarget.Get()
+	}).WithEqual(func(a, b launchModelTarget) bool { return a == b })
+	modelAvailable := ggui.Derived(func() bool {
+		return pickerTarget.Get() != (launchModelTarget{}) && !l.Starting.Get()
+	}).WithEqual(func(a, b bool) bool { return a == b })
+	dismissed := ggui.State("")
+	completion := ggui.Derived(func() bool {
+		if !modelAvailable.Get() {
+			return false
+		}
+		draft := prompt.Get()
+		query, ok := commandQuery(draft)
+		return ok && strings.HasPrefix(modelCommandAlias[1:], query) && draft != dismissed.Get()
+	}).WithEqual(func(a, b bool) bool { return a == b })
+	openModel := func() {
+		prompt.Set("")
+		l.Err.Set("")
+		l.Models.picker.open.Set(true)
+	}
+	takeModel := func() {
+		if ggui.Peek(completion) {
+			openModel()
+		}
+	}
+	start := func() {
+		if ggui.Peek(l.Starting) {
+			return
+		}
+		if isModelCommand(ggui.Peek(prompt)) && ggui.Peek(modelTarget) != (launchModelTarget{}) {
+			if ggui.Peek(comparing) {
+				l.Err.Set(T("Clear the comparison to choose a model"))
+			} else {
+				openModel()
+			}
+			return
+		}
+		if f := ggui.Peek(l.Form); f.Model != "" && ggui.Peek(pickerTarget) == (launchModelTarget{}) {
+			l.Err.Set(T("The selected node no longer supports the OMP model picker."))
+			return
+		}
+		m.submitLaunch(id)
+	}
+	field := ggui.View(shell, func(sh bool) ggui.Widget {
+		return composerField(launchField(prompt, sh, start, completion, takeModel, func() { dismissed.Set(ggui.Peek(prompt)) }))
+	})
+	suggestion := ggui.If(completion, func() ggui.Widget {
+		item := menuItem{name: modelCommand, description: T("Choose a model"), take: takeModel}
+		return widget.Box(menuPanel(menuRow(item, true))).Pad(0, 0, 6, 0)
+	})
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
 	connected := ggui.Map(m.Conn, func(c connState) bool { return c.OK })
@@ -165,6 +226,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return nil
 	})
 	agents := borderless(ui.Select(agent).BindOptions(targets).Format(targetLabel).Name(T("Agent")))
+	models := launchModelPicker(m, id, l, pickerTarget, modelAvailable)
 	gitToggle := ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
 		return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
 			widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
@@ -206,12 +268,12 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		field,
 		branchRow,
 		quotaWarn,
-		widget.Row(agents, launchCompareMenu(m, l, where, targets, picked), launchTeamMenu(m, l, where, comparing), widget.Spacer(),
+		widget.Row(agents, models, launchCompareMenu(m, l, where, targets, picked), launchTeamMenu(m, l, where, comparing), widget.Spacer(),
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
 		errLine,
 	).Gap(6).Stretch()
 	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)
-	return &lane{child: widget.Box(box).Pad(10, 0, 18, 0)}
+	return &lane{child: widget.Box(widget.Column(suggestion, box).Stretch()).Pad(10, 0, 18, 0)}
 }
 
 // launchWhere is what a new session's tab picks besides its prompt: the
@@ -245,16 +307,15 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 	return ggui.Reactive(func() ggui.Widget {
 		ids, f, nodes, sshHosts := ids.Get(), where.Get(), m.Nodes.Get(), m.SSHHosts.Get()
 		selectNode := func(id string) {
-			l.Form.Update(func(f newSession) newSession {
-				if f.NodeID != id {
-					// Agents picked to compare with are of the node left.
-					f.NodeID, f.Project, f.RaceTargets = id, m.launchProject(id), nil
-					if isShellTarget(f.Agent) {
-						f.Agent = m.defaultSessionAgent(id)
-					}
+			f := ggui.Peek(l.Form)
+			if f.NodeID != id {
+				f.NodeID, f.Project, f.RaceTargets, f.Model = id, m.launchProject(id), nil, ""
+				if isShellTarget(f.Agent) {
+					f.Agent = m.defaultSessionAgent(id)
 				}
-				return f
-			})
+				l.Models.reset()
+				l.Form.Set(f)
+			}
 		}
 
 		items := make([]ggui.Widget, 0, len(ids)+len(sshHosts)+3)
@@ -349,13 +410,26 @@ func (m *model) browseLaunchFolder(l *launchState) {
 
 // launchField is the new session's first prompt, which Enter starts it
 // with: an agent's, or a command a shell gets typed at its prompt.
-func launchField(prompt ggui.Binding[string], shell bool, start func()) *ui.TextFieldWidget {
+func launchField(prompt ggui.Binding[string], shell bool, start func(), completion ggui.Readable[bool], takeModel, dismiss func()) *ui.TextFieldWidget {
 	hint := T("Ask the agent anything. Enter starts the session, Shift+Enter adds a line")
 	if shell {
 		hint = T("A command for the shell, typed at its prompt. Enter starts it")
 	}
 	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
+		ClaimKeys(func(ev ggui.KeyEvent) bool {
+			return ev.Key == ggui.KeyTab && plainKey(ev) && ggui.Peek(completion)
+		}).
 		OnKey(func(ev ggui.KeyEvent) bool {
+			if plainKey(ev) && ggui.Peek(completion) {
+				switch ev.Key {
+				case ggui.KeyTab, ggui.KeyEnter, ggui.KeyNumpadEnter:
+					takeModel()
+					return true
+				case ggui.KeyEscape:
+					dismiss()
+					return true
+				}
+			}
 			if (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt {
 				start()
 				return true

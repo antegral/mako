@@ -83,6 +83,14 @@ func (m *model) sendComposer(id string) {
 	state := m.chatState(id)
 	draft := m.composerDraft(id)
 	s, ok := m.session(id)
+	if isOMPACPSession(s) && isModelCommand(draft) {
+		if supportsLiveModelCommand(s) {
+			state.openModelPicker()
+		} else {
+			state.host.setSendNote(T("No active session"))
+		}
+		return
+	}
 	if q, ok := parseSideQuestionCommand(s.GetAgent(), draft); ok {
 		if capable, _ := m.sideQuestionCapable(id); capable {
 			if m.composerDraft(id) == draft {
@@ -112,6 +120,12 @@ func (m *model) sendComposer(id string) {
 	// A draft that calls a template sends the prompt it makes, and stays
 	// as it is while the call is wrong.
 	m.expandDraft(id, state, draft, func(prompt string) { m.sendPrompt(id, state, draft, prompt) })
+}
+
+func (s *chatState) openModelPicker() {
+	s.draft.Set("")
+	s.modelPicker.query.Set("")
+	s.modelPicker.open.Set(true)
 }
 
 // sendPrompt sends prompt, what draft makes, to session id, with the files
