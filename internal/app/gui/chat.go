@@ -67,6 +67,7 @@ type chatState struct {
 	menu *commandMenu
 
 	modelPicker *modelPickerState
+	skillPicker *modelPickerState
 	// templates are the prompt templates a draft that begins with two
 	// slashes calls.
 	templates *templateMenu
@@ -123,6 +124,7 @@ func newChatState() *chatState {
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
 		modelPicker:         newModelPickerState(),
+		skillPicker:         newModelPickerState(),
 		templates:           newTemplateMenu(),
 		agent:               ggui.State(""),
 		live:                ggui.State[[]*protocol.LiveBlock](nil).WithEqual(deepEqual),

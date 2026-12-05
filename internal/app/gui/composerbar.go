@@ -40,10 +40,10 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	// fast mode is enabled. Only these of its usage, whose counts move with
 	// every reply.
 	type running struct {
-		agent, profile, mode, model, effort   string
-		fastMode, linked, ompACP, nativeModel bool
-		controls                              *protocol.AgentControls
-		catalog                               []*protocol.AgentModel
+		agent, profile, mode, model, effort  string
+		fastMode, linked, ompACP, ompRunning bool
+		controls                             *protocol.AgentControls
+		catalog                              []*protocol.AgentModel
 	}
 	now := ggui.Distinct(ggui.Combine4(m.Sessions, usage, m.AgentCatalogs, m.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
 		s, _ := sessionIn(sessions, id)
@@ -61,25 +61,26 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		linked := conn.OK || (m.link != nil && m.link.isLinked())
 		return running{
-			agent:       agentName,
-			profile:     s.GetProfile(),
-			mode:        u.GetPermissionMode(),
-			model:       u.GetModel(),
-			effort:      u.GetEffort(),
-			fastMode:    fastMode,
-			linked:      linked,
-			ompACP:      ompACP,
-			nativeModel: supportsLiveModelCommand(s),
-			controls:    s.GetControls(),
-			catalog:     catalog,
+			agent:      agentName,
+			profile:    s.GetProfile(),
+			mode:       u.GetPermissionMode(),
+			model:      u.GetModel(),
+			effort:     u.GetEffort(),
+			fastMode:   fastMode,
+			linked:     linked,
+			ompACP:     ompACP,
+			ompRunning: isRunningOMPACPSession(s),
+			controls:   s.GetControls(),
+			catalog:    catalog,
 		}
 	}), func(a, b running) bool {
 		return a.agent == b.agent && a.profile == b.profile && a.mode == b.mode && a.model == b.model &&
 			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked && a.ompACP == b.ompACP &&
-			a.nativeModel == b.nativeModel &&
+			a.ompRunning == b.ompRunning &&
 			proto.Equal(a.controls, b.controls) &&
 			(a.ompACP || slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) }))
 	})
+	skills := liveSkillPicker(m, id, state, input, ggui.Map(now, func(r running) bool { return r.ompRunning }))
 	leftControls := ggui.View(now, func(r running) ggui.Widget {
 		if r.linked && !r.ompACP && r.agent != "" && len(r.catalog) == 0 {
 			m.ensureAgentCatalog(r.agent)
@@ -105,7 +106,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		if w := agentSwitchMenu(m, id, r.agent, r.profile); w != nil {
 			items = append(items, w)
 		}
-		if r.ompACP && (r.nativeModel || len(models) > 0) {
+		if r.ompACP && (r.ompRunning || len(models) > 0) {
 			choices := liveModelChoices(models, r.catalog)
 			picker := state.modelPicker
 			trigger := modelChipFor(r.agent, r.model, r.effort, true, r.catalog)
@@ -114,9 +115,12 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 					m.configureAgent(id, &protocol.ConfigureAgent{Model: to})
 				}
 			})
-			items = append(items, modelPicker(trigger, picker, list))
+			items = append(items, pickerPopover(trigger, picker, list, T("Model")))
 		} else if w := modelMenu(m, id, r.agent, r.model, r.effort, models, r.catalog); w != nil {
 			items = append(items, w)
+		}
+		if r.ompRunning {
+			items = append(items, skills)
 		}
 		if w := effortMenu(m, id, r.effort, efforts); w != nil {
 			items = append(items, w)
@@ -299,9 +303,9 @@ func newModelPickerState() *modelPickerState {
 	return &modelPickerState{open: ggui.State(false), query: ggui.State("")}
 }
 
-func modelPicker(trigger ggui.Widget, state *modelPickerState, content ggui.Widget) ggui.Widget {
+func pickerPopover(trigger ggui.Widget, state *modelPickerState, content ggui.Widget, name string) ggui.Widget {
 	pop := ui.PopoverWith(trigger, content).
-		Key(state).Width(340).Pad(0).Side(widget.PopupTop).Align(widget.PopupStart).Name(T("Model")).
+		Key(state).Width(340).Pad(0).Side(widget.PopupTop).Align(widget.PopupStart).Name(name).
 		BindOpen(ggui.Bind(state.open.Get, state.open.Set)).OnClose(func() { state.query.Set("") })
 	pop.Popup().FocusOnOpen(true)
 	pop.Trigger().Ghost().Pad(0)

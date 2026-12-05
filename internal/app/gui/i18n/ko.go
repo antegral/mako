@@ -1654,6 +1654,15 @@ var catalogKo = gguii18n.Catalog{
 		"Optional #rrggbb override; leave empty for the agent or avatar default.": "선택적 #rrggbb 색상 재정의. 비워 두면 에이전트나 아바타 기본 색상을 사용합니다.",
 		"No active session": "활성 세션 없음",
 
+		"Search skills":                          "스킬 검색",
+		"Browse skills":                          "스킬 찾아보기",
+		"Loading skills…":                        "스킬 불러오는 중…",
+		"No skills available":                    "사용할 수 있는 스킬이 없어요",
+		"Could not load skills":                  "스킬 목록을 불러오지 못했어요",
+		"No matching skills":                     "일치하는 스킬이 없어요",
+		"Clear the comparison to choose a skill": "스킬을 선택하려면 비교를 해제해 주세요",
+		"Update Mako to browse OMP skills.":      "OMP 스킬을 찾아보려면 Mako를 업데이트해 주세요.",
+
 		// Built-in skills editor
 		"Skills":            "스킬",
 		"Built-in skills":   "내장 스킬",

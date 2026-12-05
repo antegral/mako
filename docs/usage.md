@@ -89,6 +89,9 @@ reattaches to them.
   how the reply ended, click it to go there. **Answer the
   agent** also opens it manually; **Back to message** restores the composer
   with your draft intact.
+  For `omp` with ACP enabled, type `/skill` in a new-session or Chat composer
+  to search the skills available in that folder. Choosing a skill inserts
+  `/skill:<name>` in the draft so you can add instructions before sending it.
 - **Files, Changes, History, Search.** Browse and edit the project's files
   on its node. Review changes as a tree with per-file diffs, then commit,
   push, pull, stash or switch branches. Look through the commit graph, and

@@ -604,6 +604,11 @@ message Exited {
 message ListCommands {
   string node_id = 1;
   string session_id = 2;
+  // Without session_id, ask for the prelaunch skill catalog of a configured
+  // OMP ACP agent in project (revision 72).
+  string agent = 3;
+  string profile = 4;
+  string project = 5;
 }
 
 // Commands answers ListCommands; none for an agent mako knows no commands

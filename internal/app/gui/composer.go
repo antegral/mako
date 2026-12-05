@@ -84,8 +84,16 @@ func (m *model) sendComposer(id string) {
 	draft := m.composerDraft(id)
 	s, ok := m.session(id)
 	if isOMPACPSession(s) && isModelCommand(draft) {
-		if supportsLiveModelCommand(s) {
+		if isRunningOMPACPSession(s) {
 			state.openModelPicker()
+		} else {
+			state.host.setSendNote(T("No active session"))
+		}
+		return
+	}
+	if isOMPACPSession(s) && isSkillPickerCommand(draft) {
+		if isRunningOMPACPSession(s) {
+			state.openSkillPicker("")
 		} else {
 			state.host.setSendNote(T("No active session"))
 		}

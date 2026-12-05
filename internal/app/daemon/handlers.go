@@ -571,10 +571,13 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 	})
 }
 
-// handleListCommands lists the slash commands a session's agent takes, as
-// its driver finds them on this node and its log names them.
+// handleListCommands lists the commands of a session, or the OMP skills
+// available to a composer that has not started a session yet.
 func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serveWithDirect(d, ctx, stream, env, protocol.TypeCommands, func(r *protocol.ListCommands) (*protocol.Commands, error) {
+	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeCommands, func(reqCtx context.Context, r *protocol.ListCommands) (*protocol.Commands, error) {
+		if r.GetSessionId() == "" {
+			return d.listPrelaunchSkills(reqCtx, r)
+		}
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
