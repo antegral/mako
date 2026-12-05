@@ -89,6 +89,9 @@ reattaches to them.
   how the reply ended, click it to go there. **Answer the
   agent** also opens it manually; **Back to message** restores the composer
   with your draft intact.
+  In an open OMP ACP session, `/btw` opens the side chat and `/btw <question>`
+  asks a question there without interrupting the main turn or adding to its
+  transcript. Mako keeps completed side questions for that session on this device.
 - **Files, Changes, History, Search.** Browse and edit the project's files
   on its node. Review changes as a tree with per-file diffs, then commit,
   push, pull, stash or switch branches. Look through the commit graph, and

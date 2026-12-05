@@ -447,6 +447,7 @@ const (
 	SideQuestionModeNative    = "native"
 	SideQuestionModeAppServer = "appserver"
 	SideQuestionModeFallback  = "fallback"
+	SideQuestionModeOMP       = "omp"
 	// SideQuestionModeFork is the agent's mod forking its own conversation.
 	SideQuestionModeFork = "fork"
 )

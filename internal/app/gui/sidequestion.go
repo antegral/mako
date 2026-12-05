@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -93,10 +94,11 @@ type sideQuestionState struct {
 	entries    *ggui.StateValue[[]sideChatEntry]
 	panelWidth *ggui.StateValue[float64]
 
-	focus  ggui.FocusRef
-	cancel context.CancelFunc
-	gen    uint64
-	nextID uint64
+	focus   ggui.FocusRef
+	cancel  context.CancelFunc
+	gen     uint64
+	nextID  uint64
+	history *sideHistoryFile
 }
 
 func newSideQuestionState() *sideQuestionState {
@@ -135,26 +137,20 @@ func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 // parseSideQuestionCommand checks whether draft starts with `/side` or `/btw`
 // for any agent. matched is true for both bare `/side` / `/btw` (empty
 // question, which opens and focuses the side chat panel) and `/side <question>`.
-func parseSideQuestionCommand(_ string, draft string) (question string, matched bool) {
-	trimmed := strings.TrimSpace(draft)
-	if trimmed == "" || !strings.HasPrefix(trimmed, "/") {
+func parseSideQuestionCommand(draft string) (question string, matched bool) {
+	cmd := strings.TrimSpace(draft)
+	if !strings.HasPrefix(cmd, "/") {
 		return "", false
 	}
-	cmd, rest, hasRest := strings.Cut(trimmed[1:], " ")
-	if nl := strings.IndexByte(cmd, '\n'); nl >= 0 {
-		rest = cmd[nl+1:] + " " + rest
-		cmd = cmd[:nl]
-		hasRest = true
+	if i := strings.IndexFunc(cmd, unicode.IsSpace); i >= 0 {
+		cmd, question = cmd[:i], strings.TrimSpace(cmd[i:])
 	}
-	switch strings.ToLower(strings.TrimSpace(cmd)) {
-	case "side", "btw":
+	switch strings.ToLower(cmd) {
+	case "/side", "/btw":
+		return question, true
 	default:
 		return "", false
 	}
-	if !hasRest {
-		return "", true
-	}
-	return strings.TrimSpace(rest), true
 }
 
 // openSideQuestion opens and focuses the side chat panel for session id
@@ -172,6 +168,8 @@ func (m *model) openSideQuestion(id string) {
 	}
 	state := m.chatState(id)
 	sq := state.side
+	info, _ := m.session(id)
+	sq.loadHistory(info)
 	sq.open.Set(true)
 	sq.asking.Set(true)
 	sq.err.Set("")
@@ -245,6 +243,7 @@ func (m *model) clearSideChat(id string) {
 	sq.mode.Set("")
 	sq.err.Set("")
 	sq.entries.Set(nil)
+	sq.saveHistory()
 	sq.focus.Focus()
 }
 
@@ -264,15 +263,25 @@ func (m *model) submitSideQuestion(id string) {
 // to pass as multi-turn context on AskSideQuestion.
 func sideHistoryOf(entries []sideChatEntry) []*protocol.SideChatTurn {
 	var out []*protocol.SideChatTurn
-	for _, e := range entries {
+	bytesLeft := 256 << 10
+	for _, e := range slices.Backward(entries) {
 		if e.Loading || e.Err != "" || strings.TrimSpace(e.Answer) == "" {
 			continue
 		}
+		bytes := len(e.Question) + len(e.Answer)
+		if len(out) >= 20 {
+			break
+		}
+		if bytes > bytesLeft {
+			continue
+		}
+		bytesLeft -= bytes
 		out = append(out, &protocol.SideChatTurn{
 			Question: e.Question,
 			Answer:   e.Answer,
 		})
 	}
+	slices.Reverse(out)
 	return out
 }
 
@@ -293,6 +302,7 @@ func (m *model) askSideQuestion(id, question string) {
 	}
 	state := m.chatState(id)
 	sq := state.side
+	sq.loadHistory(info)
 	sq.gen++
 	gen := sq.gen
 	if sq.cancel != nil {
@@ -382,6 +392,7 @@ func (m *model) askSideQuestion(id, question string) {
 			}
 			return next
 		})
+		sq.saveHistory()
 	})
 }
 
@@ -406,19 +417,20 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 // panel without disturbing the main composer's draft.
 func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
+		info, _ := sessionIn(m.Sessions.Get(), id)
+		command := sideChatCommand(info)
 		capable, reason := m.sideQuestionCapable(id)
 		if !capable {
 			if reason == "" {
 				return widget.Box()
 			}
-			s, found := m.session(id)
-			if !found || (!hasCap(s, protocol.CapSideQuestion) && !hasCap(s, protocol.CapChat)) {
+			if info == nil || (!hasCap(info, protocol.CapSideQuestion) && !hasCap(info, protocol.CapChat)) {
 				return widget.Box()
 			}
 			return ui.Tooltip(
 				widget.Box(widget.Row(
 					icon("sparkles").Size(14).Color(skin.ExtraMuted),
-					widget.Text("/side").Size(12).Color(skin.ExtraMuted).NoWrap(),
+					widget.Text(command).Size(12).Color(skin.ExtraMuted).NoWrap(),
 				).Gap(4).Align(widget.AlignCenter)).Pad(4, 6),
 				reason,
 			)
@@ -429,9 +441,9 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 		if open {
 			glyphColor = skin.AccentBright
 		}
-		label := "/side"
+		label := command
 		if count > 0 && !open {
-			label = "/side · " + itoa(count)
+			label += " · " + itoa(count)
 		}
 		chip := widget.Row(
 			icon("sparkles").Size(14).Color(glyphColor),
@@ -478,6 +490,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		if !sq.open.Get() {
 			return widget.Box()
 		}
+		info, _ := sessionIn(m.Sessions.Get(), id)
 		entries := sq.entries.Get()
 		// Compatibility bridge: if tests or callers populate sq.question/sq.answer
 		// directly without going through askSideQuestion, synthesize an entry.
@@ -505,7 +518,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		headerItems := []ggui.Widget{
 			icon("sparkles").Size(14).Color(skin.AccentBright),
 			widget.Text(T("Side chat")).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap(),
-			widget.Box(widget.Text("/side").Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
+			widget.Box(widget.Text(sideChatCommand(info)).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
 				Fill(skin.Surface2).Radius(4).Pad(1, 5),
 			widget.Spacer(),
 		}
@@ -691,6 +704,8 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 
 func sideModeLabel(mode string) string {
 	switch mode {
+	case protocol.SideQuestionModeOMP:
+		return T("OMP (read-only)")
 	case protocol.SideQuestionModeFallback:
 		return T("Read-only fallback")
 	case protocol.SideQuestionModeAppServer:
@@ -698,4 +713,11 @@ func sideModeLabel(mode string) string {
 	default:
 		return ""
 	}
+}
+
+func sideChatCommand(s *protocol.SessionInfo) string {
+	if isOMPACPSession(s) {
+		return "/btw"
+	}
+	return "/side"
 }
