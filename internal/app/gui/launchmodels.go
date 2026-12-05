@@ -113,6 +113,6 @@ func launchModelPicker(m *model, id string, l *launchState, target ggui.Readable
 				detail,
 			).Gap(6).Stretch()).Pad(12)
 		})
-		return modelPicker(trigger, state.picker, body)
+		return pickerPopover(trigger, state.picker, body, T("Model"))
 	})
 }

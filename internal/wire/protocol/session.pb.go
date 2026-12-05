@@ -3379,9 +3379,14 @@ func (x *Exited) GetErr() string {
 // composer to complete: its own, the user's, the project's and its
 // plugins', as the session's node finds them.
 type ListCommands struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	NodeId    string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Without session_id, ask for the prelaunch skill catalog of a configured
+	// OMP ACP agent in project (revision 72).
+	Agent         string `protobuf:"bytes,3,opt,name=agent,proto3" json:"agent,omitempty"`
+	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
+	Project       string `protobuf:"bytes,5,opt,name=project,proto3" json:"project,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3426,6 +3431,27 @@ func (x *ListCommands) GetNodeId() string {
 func (x *ListCommands) GetSessionId() string {
 	if x != nil {
 		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ListCommands) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *ListCommands) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ListCommands) GetProject() string {
+	if x != nil {
+		return x.Project
 	}
 	return ""
 }
@@ -5256,11 +5282,14 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x03R\bexitCode\x12\x10\n" +
-	"\x03err\x18\x03 \x01(\tR\x03err\"F\n" +
+	"\x03err\x18\x03 \x01(\tR\x03err\"\x90\x01\n" +
 	"\fListCommands\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x02 \x01(\tR\tsessionId\"8\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x14\n" +
+	"\x05agent\x18\x03 \x01(\tR\x05agent\x12\x18\n" +
+	"\aprofile\x18\x04 \x01(\tR\aprofile\x12\x18\n" +
+	"\aproject\x18\x05 \x01(\tR\aproject\"8\n" +
 	"\bCommands\x12,\n" +
 	"\bcommands\x18\x01 \x03(\v2\x10.mako.v2.CommandR\bcommands\"k\n" +
 	"\aCommand\x12\x12\n" +

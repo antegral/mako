@@ -31,7 +31,10 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 71
+const Revision = 72
+
+// RevisionOMPPrelaunchSkills lets ListCommands discover skills before an OMP session starts.
+const RevisionOMPPrelaunchSkills = 72
 
 // RevisionOMPACP adds a per-session OMP ACP launch choice and live model catalog.
 const RevisionOMPACP = 71

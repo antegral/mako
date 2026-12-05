@@ -57,6 +57,7 @@ type launchState struct {
 	Err      *ggui.StateValue[string]
 	Starting *ggui.StateValue[bool]
 	Models   launchModelState
+	Skills   launchSkillState
 }
 
 // launchOf is the state of new session's tab id, made for one it has none
@@ -64,7 +65,10 @@ type launchState struct {
 func (m *model) launchOf(id string) *launchState {
 	l := m.launches[id]
 	if l == nil {
-		l = &launchState{Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false), Models: newLaunchModelState()}
+		l = &launchState{
+			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false),
+			Models: newLaunchModelState(), Skills: newLaunchSkillState(),
+		}
 		m.launches[id] = l
 	}
 	return l
@@ -172,30 +176,45 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	modelAvailable := ggui.Derived(func() bool {
 		return pickerTarget.Get() != (launchModelTarget{}) && !l.Starting.Get()
 	}).WithEqual(func(a, b bool) bool { return a == b })
-	dismissed := ggui.State("")
-	completion := ggui.Derived(func() bool {
-		if !modelAvailable.Get() {
-			return false
+	skillTarget := ggui.Derived(func() launchSkillTarget {
+		target := pickerTarget.Get()
+		if target.nodeID == "" || !nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), target.nodeID, protocol.RevisionOMPPrelaunchSkills) {
+			return launchSkillTarget{}
 		}
-		draft := prompt.Get()
-		query, ok := commandQuery(draft)
-		return ok && strings.HasPrefix(modelCommandAlias[1:], query) && draft != dismissed.Get()
+		return launchSkillTarget{launchModelTarget: target, project: where.Get().Project}
+	}).WithEqual(func(a, b launchSkillTarget) bool { return a == b })
+	skillAvailable := ggui.Derived(func() bool {
+		return skillTarget.Get().nodeID != "" && !l.Starting.Get()
 	}).WithEqual(func(a, b bool) bool { return a == b })
 	openModel := func() {
 		prompt.Set("")
 		l.Err.Set("")
 		l.Models.picker.open.Set(true)
 	}
-	takeModel := func() {
-		if ggui.Peek(completion) {
-			openModel()
-		}
+	openSkill := func(query string) {
+		prompt.Set("")
+		l.Err.Set("")
+		l.Skills.picker.query.Set(query)
+		l.Skills.picker.open.Set(true)
 	}
 	start := func() {
 		if ggui.Peek(l.Starting) {
 			return
 		}
-		if isModelCommand(ggui.Peek(prompt)) && ggui.Peek(modelTarget) != (launchModelTarget{}) {
+		draft := ggui.Peek(prompt)
+		ompACP := ggui.Peek(modelTarget) != (launchModelTarget{})
+		if ompACP && isSkillPickerCommand(draft) {
+			switch {
+			case ggui.Peek(comparing):
+				l.Err.Set(T("Clear the comparison to choose a skill"))
+			case !ggui.Peek(skillAvailable):
+				l.Err.Set(T("Update Mako to browse OMP skills."))
+			default:
+				openSkill("")
+			}
+			return
+		}
+		if isModelCommand(draft) && ompACP {
 			if ggui.Peek(comparing) {
 				l.Err.Set(T("Clear the comparison to choose a model"))
 			} else {
@@ -209,12 +228,12 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		m.submitLaunch(id)
 	}
+	suggestion, claim, key := launchCommandMenu(prompt, modelAvailable, skillAvailable, openModel, openSkill)
+	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
-		return composerField(launchField(prompt, sh, start, completion, takeModel, func() { dismissed.Set(ggui.Peek(prompt)) }))
-	})
-	suggestion := ggui.If(completion, func() ggui.Widget {
-		item := menuItem{name: modelCommand, description: T("Choose a model"), take: takeModel}
-		return widget.Box(menuPanel(menuRow(item, true))).Pad(0, 0, 6, 0)
+		editor := launchField(prompt, sh, start, claim, key)
+		promptInput = editor.Input()
+		return composerField(editor)
 	})
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
@@ -227,6 +246,10 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	})
 	agents := borderless(ui.Select(agent).BindOptions(targets).Format(targetLabel).Name(T("Agent")))
 	models := launchModelPicker(m, id, l, pickerTarget, modelAvailable)
+	skills := launchSkillPicker(m, id, l, skillTarget, skillAvailable, func(name string) {
+		prefillSkillDraft(promptInput, prompt, name)
+		l.Err.Set("")
+	})
 	gitToggle := ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
 		return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
 			widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
@@ -268,7 +291,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		field,
 		branchRow,
 		quotaWarn,
-		widget.Row(agents, models, launchCompareMenu(m, l, where, targets, picked), launchTeamMenu(m, l, where, comparing), widget.Spacer(),
+		widget.Row(agents, models, skills, launchCompareMenu(m, l, where, targets, picked), launchTeamMenu(m, l, where, comparing), widget.Spacer(),
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
 		errLine,
 	).Gap(6).Stretch()
@@ -408,27 +431,78 @@ func (m *model) browseLaunchFolder(l *launchState) {
 	})
 }
 
+func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readable[bool], openModel func(), openSkill func(string)) (ggui.Widget, func(ggui.KeyEvent) bool, func(ggui.KeyEvent) bool) {
+	dismissed, selected := ggui.State(""), ggui.State(0)
+	ggui.Watch(prompt, func(string) { selected.Set(0) })
+	items := ggui.Derived(func() []menuItem {
+		draft := prompt.Get()
+		query, ok := commandQuery(draft)
+		if !ok || draft == dismissed.Get() {
+			return nil
+		}
+		var list []menuItem
+		if models.Get() && strings.HasPrefix(modelCommandAlias[1:], query) {
+			list = append(list, menuItem{name: modelCommand, description: T("Choose a model"), take: openModel})
+		}
+		if skills.Get() {
+			if item, ok := skillMenuItem(query, openSkill); ok {
+				list = append(list, item)
+			}
+		}
+		return list
+	})
+	suggestion := ggui.Reactive(func() ggui.Widget {
+		list := items.Get()
+		if len(list) == 0 {
+			return widget.Box()
+		}
+		pick := min(selected.Get(), len(list)-1)
+		rows := make([]ggui.Widget, len(list))
+		for i, item := range list {
+			rows[i] = menuRow(item, i == pick)
+		}
+		return widget.Box(menuPanel(widget.Column(rows...).Gap(2).Stretch())).Pad(0, 0, 6, 0)
+	})
+	claim := func(ev ggui.KeyEvent) bool {
+		return ev.Key == ggui.KeyTab && plainKey(ev) && len(ggui.Peek(items)) > 0
+	}
+	key := func(ev ggui.KeyEvent) bool {
+		list := ggui.Peek(items)
+		if !plainKey(ev) || len(list) == 0 {
+			return false
+		}
+		if stepPick(selected, len(list), ev.Key) {
+			return true
+		}
+		switch ev.Key {
+		case ggui.KeyEscape:
+			dismissed.Set(ggui.Peek(prompt))
+		case ggui.KeyEnter, ggui.KeyNumpadEnter, ggui.KeyTab:
+			item := list[min(ggui.Peek(selected), len(list)-1)]
+			if ev.Key != ggui.KeyTab && item.passEnter {
+				return false
+			}
+			item.take()
+		default:
+			return false
+		}
+		return true
+	}
+	return suggestion, claim, key
+}
+
 // launchField is the new session's first prompt, which Enter starts it
 // with: an agent's, or a command a shell gets typed at its prompt.
-func launchField(prompt ggui.Binding[string], shell bool, start func(), completion ggui.Readable[bool], takeModel, dismiss func()) *ui.TextFieldWidget {
+func launchField(prompt ggui.Binding[string], shell bool, start func(), claim, key func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
 	hint := T("Ask the agent anything. Enter starts the session, Shift+Enter adds a line")
 	if shell {
 		hint = T("A command for the shell, typed at its prompt. Enter starts it")
 	}
 	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
-		ClaimKeys(func(ev ggui.KeyEvent) bool {
-			return ev.Key == ggui.KeyTab && plainKey(ev) && ggui.Peek(completion)
-		}).
+		ClaimKeys(claim).
 		OnKey(func(ev ggui.KeyEvent) bool {
-			if plainKey(ev) && ggui.Peek(completion) {
-				switch ev.Key {
-				case ggui.KeyTab, ggui.KeyEnter, ggui.KeyNumpadEnter:
-					takeModel()
-					return true
-				case ggui.KeyEscape:
-					dismiss()
-					return true
-				}
+			if key(ev) {
+				return true
 			}
 			if (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt {
 				start()
