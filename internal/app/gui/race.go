@@ -814,7 +814,7 @@ func launchCompareMenu(m *model, l *launchState, where ggui.Readable[launchWhere
 					if len(cur.RaceTargets) > 0 {
 						// A race runs each agent in a worktree of its own,
 						// leading no team.
-						cur.Worktree, cur.Team = true, ""
+						cur.Worktree, cur.Team, cur.Model = true, "", ""
 					}
 					return cur
 				})

@@ -28,6 +28,7 @@ import (
 // newSession is the new-session dialog's form.
 type newSession struct {
 	Agent           string // a target: agent, or agent:profile
+	Model           string
 	NodeID          string
 	Project         string
 	ParentSessionID string
@@ -978,7 +979,7 @@ func (m *model) startSession(tab string, f newSession) {
 	nodeID := m.remoteID(f.NodeID)
 	agent, profile := agentspec.SplitTarget(f.Agent)
 	prompt := strings.TrimSpace(f.Prompt)
-	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Cols: 120, Rows: 36}
+	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Model: f.Model, Cols: 120, Rows: 36}
 	var team agentTeam // the one the agent leads
 	if agent != "shell" {
 		if t, ok := m.teamNamed(f.Team); ok && len(t.Members) > 0 {
