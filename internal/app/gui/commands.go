@@ -113,11 +113,16 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	}
 	session, _ := sessionIn(m.Sessions.Get(), id)
 	nativeModel := supportsLiveModelCommand(session)
+	ompACP := isOMPACPSession(session)
+	if ompACP && query == "side" {
+		// The alias still submits to side chat, but it isn't listed.
+		return nil
+	}
 	all := state.menu.commands.Get()
 	var builtins []*protocol.Command
 	if ok, _ := m.sideQuestionCapable(id); ok {
 		builtins = append(builtins, &protocol.Command{
-			Name:        "side",
+			Name:        sideChatCommand(session)[1:],
 			Args:        "[question]",
 			Description: T("Open side chat panel for quick off-topic questions"),
 			Source:      "mako",
@@ -131,11 +136,14 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 			Source:      "mako",
 		})
 	}
-	if len(builtins) > 0 || nativeModel {
+	if len(builtins) > 0 || nativeModel || ompACP {
 		combined := make([]*protocol.Command, 0, len(builtins)+len(all))
 		combined = append(combined, builtins...)
 		for _, c := range all {
 			n := strings.ToLower(c.GetName())
+			if ompACP && (n == "side" || n == "btw") {
+				continue
+			}
 			if (len(builtins) > 0 && (n == "side" || n == "switch")) ||
 				(nativeModel && (n == modelCommand[1:] || n == modelCommandAlias[1:])) {
 				continue
@@ -163,9 +171,16 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 		if c.GetSource() != "" {
 			tag = commandSource(c.GetSource())
 		}
+		take := func() { m.takeCommand(id, c) }
+		if ompACP && c.GetName() == "btw" {
+			take = func() {
+				m.setComposerDraft(id, "/btw")
+				m.sendComposer(id)
+			}
+		}
 		items = append(items, menuItem{
 			name: "/" + c.GetName(), usage: c.GetArgs(), description: c.GetDescription(), tag: tag,
-			complete: "/" + c.GetName() + " ", take: func() { m.takeCommand(id, c) },
+			complete: "/" + c.GetName() + " ", take: take,
 		})
 	}
 	return items

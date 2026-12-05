@@ -91,8 +91,8 @@ func (m *model) sendComposer(id string) {
 		}
 		return
 	}
-	if q, ok := parseSideQuestionCommand(s.GetAgent(), draft); ok {
-		if capable, _ := m.sideQuestionCapable(id); capable {
+	if q, ok := parseSideQuestionCommand(draft); ok {
+		if capable, reason := m.sideQuestionCapable(id); capable {
 			if m.composerDraft(id) == draft {
 				m.setComposerDraft(id, "")
 			}
@@ -101,6 +101,9 @@ func (m *model) sendComposer(id string) {
 				return
 			}
 			m.askSideQuestion(id, q)
+			return
+		} else if isOMPACPSession(s) {
+			state.host.setSendNote(reason)
 			return
 		}
 	}

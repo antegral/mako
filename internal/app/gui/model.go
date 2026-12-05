@@ -1142,6 +1142,11 @@ func (m *model) shutdown() {
 	}
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
+	for _, chat := range m.chats {
+		if chat.side.history != nil {
+			chat.side.history.writer.wait()
+		}
+	}
 	m.titleCache.flush(time.Now())
 	m.titleCache.writer.wait()
 	m.hl.close()

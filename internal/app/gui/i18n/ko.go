@@ -2173,6 +2173,8 @@ var catalogKo = gguii18n.Catalog{
 		"Ask a side question…": "사이드 질문을 입력하세요…",
 		"Open side chat panel (/side or /btw) without interrupting the turn": "현재 턴을 중단하지 않고 사이드 채팅 패널(/side 또는 /btw) 열기",
 		"Open side chat panel for quick off-topic questions":                 "간단한 별도 질문을 위한 사이드 채팅 패널 열기",
+		"OMP (read-only)": "OMP (읽기 전용)",
+		"Start an OMP session before asking a side question.": "사이드 질문을 하려면 먼저 OMP 세션을 시작해 주세요.",
 
 		// Mid-session agent switching (context handoff)
 		"Switch agent":               "에이전트 전환",

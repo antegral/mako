@@ -195,7 +195,15 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		if ggui.Peek(l.Starting) {
 			return
 		}
-		if isModelCommand(ggui.Peek(prompt)) && ggui.Peek(modelTarget) != (launchModelTarget{}) {
+		draft := ggui.Peek(prompt)
+		ompACP := ggui.Peek(modelTarget) != (launchModelTarget{})
+		if ompACP {
+			if _, side := parseSideQuestionCommand(draft); side {
+				l.Err.Set(T("Start an OMP session before asking a side question."))
+				return
+			}
+		}
+		if isModelCommand(draft) && ompACP {
 			if ggui.Peek(comparing) {
 				l.Err.Set(T("Clear the comparison to choose a model"))
 			} else {
